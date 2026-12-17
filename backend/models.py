@@ -1,0 +1,42 @@
+
+from datetime import datetime
+
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
+from sqlalchemy.orm import relationship
+
+from database.database import Base
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    full_name = Column(String(150), nullable=False)
+    phone = Column(String(30), nullable=False)
+
+    repair_requests = relationship("RepairRequest", back_populates="customer")
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_type = Column(String(100), nullable=False)
+    model = Column(String(150), nullable=False)
+
+    repair_requests = relationship("RepairRequest", back_populates="device")
+
+
+class RepairRequest(Base):
+    __tablename__ = "repair_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    description = Column(Text, nullable=False)
+    status = Column(String(50), default="Прийнято", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
+    device_id = Column(Integer, ForeignKey("devices.id"), nullable=False)
+
+    customer = relationship("Customer", back_populates="repair_requests")
+    device = relationship("Device", back_populates="repair_requests")

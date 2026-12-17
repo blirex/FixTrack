@@ -1,5 +1,57 @@
 
+import { useEffect, useState } from "react";
+
+interface RepairRequest {
+  id: number;
+  description: string;
+  status: string;
+  created_at: string;
+  customer_name: string;
+  phone: string;
+  device_type: string;
+  device_model: string;
+}
+
 function App() {
+  const [apiStatus, setApiStatus] = useState("Перевірка...");
+  const [requests, setRequests] = useState<RepairRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("http://127.0.0.1:8000/health")
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((data) => {
+        setApiStatus(
+          data.status === "ok" ? "Підключено" : "Помилка"
+        );
+      })
+      .catch(() => setApiStatus("Backend недоступний"));
+
+    fetch("http://127.0.0.1:8000/requests")
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((data) => setRequests(data))
+      .catch(() => setError("Не вдалося завантажити заявки"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const total = requests.length;
+  const inProgress = requests.filter(
+    (r) => r.status === "У ремонті"
+  ).length;
+  const ready = requests.filter(
+    (r) => r.status === "Готово"
+  ).length;
+  const issued = requests.filter(
+    (r) => r.status === "Видано"
+  ).length;
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -24,32 +76,34 @@ function App() {
           <div>
             <h1>Головна</h1>
             <p>Панель керування сервісним центром</p>
+            <p>Статус API: {apiStatus}</p>
           </div>
+
           <button>+ Нова заявка</button>
         </header>
 
         <section className="stats">
           <div className="stat-card">
             <span>Усього заявок</span>
-            <strong>128</strong>
+            <strong>{total}</strong>
             <small>За весь час</small>
           </div>
 
           <div className="stat-card">
             <span>У ремонті</span>
-            <strong>24</strong>
+            <strong>{inProgress}</strong>
             <small>Потребують уваги</small>
           </div>
 
           <div className="stat-card">
             <span>Готові до видачі</span>
-            <strong>8</strong>
+            <strong>{ready}</strong>
             <small>Очікують клієнтів</small>
           </div>
 
           <div className="stat-card">
             <span>Видано</span>
-            <strong>96</strong>
+            <strong>{issued}</strong>
             <small>Успішно завершено</small>
           </div>
         </section>
@@ -60,54 +114,49 @@ function App() {
               <h2>Останні заявки</h2>
               <p>Нещодавно додані ремонти</p>
             </div>
-            <button className="secondary">Усі заявки</button>
           </div>
 
-          <table>
-            <thead>
-              <tr>
-                <th>Номер</th>
-                <th>Клієнт</th>
-                <th>Пристрій</th>
-                <th>Проблема</th>
-                <th>Статус</th>
-              </tr>
-            </thead>
+          {loading && <p>Завантаження заявок...</p>}
 
-            <tbody>
-              <tr>
-                <td>#FT-001</td>
-                <td>Іван Петренко</td>
-                <td>iPhone 13</td>
-                <td>Заміна дисплея</td>
-                <td><span className="status progress">У ремонті</span></td>
-              </tr>
+          {error && <p>{error}</p>}
 
-              <tr>
-                <td>#FT-002</td>
-                <td>Анна Ковальчук</td>
-                <td>MacBook Air</td>
-                <td>Не вмикається</td>
-                <td><span className="status waiting">Очікує</span></td>
-              </tr>
+          {!loading && !error && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Номер</th>
+                  <th>Клієнт</th>
+                  <th>Пристрій</th>
+                  <th>Проблема</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
 
-              <tr>
-                <td>#FT-003</td>
-                <td>Максим Іваненко</td>
-                <td>Samsung S23</td>
-                <td>Заміна акумулятора</td>
-                <td><span className="status ready">Готово</span></td>
-              </tr>
+              <tbody>
+                {requests.map((request) => (
+                  <tr key={request.id}>
+                    <td>#FT-{String(request.id).padStart(3, "0")}</td>
+                    <td>{request.customer_name}</td>
+                    <td>
+                      {request.device_type} {request.device_model}
+                    </td>
+                    <td>{request.description}</td>
+                    <td>
+                      <span className="status waiting">
+                        {request.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
 
-              <tr>
-                <td>#FT-004</td>
-                <td>Ольга Шевченко</td>
-                <td>iPad Air</td>
-                <td>Пошкодження роз'єму</td>
-                <td><span className="status progress">У ремонті</span></td>
-              </tr>
-            </tbody>
-          </table>
+                {requests.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>Заявок поки немає</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </section>
       </main>
     </div>
