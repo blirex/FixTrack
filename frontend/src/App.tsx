@@ -17,6 +17,28 @@ function App() {
   const [requests, setRequests] = useState<RepairRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const [form, setForm] = useState({
+    customer_name: "",
+    phone: "",
+    device_type: "",
+    device_model: "",
+    description: "",
+  });
+
+  const loadRequests = () => {
+    fetch("http://127.0.0.1:8000/requests")
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((data) => setRequests(data))
+      .catch(() => setError("Не вдалося завантажити заявки"))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
     fetch("http://127.0.0.1:8000/health")
@@ -31,14 +53,7 @@ function App() {
       })
       .catch(() => setApiStatus("Backend недоступний"));
 
-    fetch("http://127.0.0.1:8000/requests")
-      .then((response) => {
-        if (!response.ok) throw new Error();
-        return response.json();
-      })
-      .then((data) => setRequests(data))
-      .catch(() => setError("Не вдалося завантажити заявки"))
-      .finally(() => setLoading(false));
+    loadRequests();
   }, []);
 
   const total = requests.length;
@@ -51,6 +66,43 @@ function App() {
   const issued = requests.filter(
     (r) => r.status === "Видано"
   ).length;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setFormError("");
+
+    try {
+      const response = await fetch("http://127.0.0.1:8000/requests", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(form),
+      });
+
+      if (!response.ok) {
+        throw new Error("Не вдалося створити заявку");
+      }
+
+      setForm({
+        customer_name: "",
+        phone: "",
+        device_type: "",
+        device_model: "",
+        description: "",
+      });
+
+      setShowForm(false);
+      setError("");
+      setLoading(true);
+      loadRequests();
+    } catch {
+      setFormError("Помилка створення заявки. Перевірте з'єднання з сервером.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="app">
@@ -79,8 +131,95 @@ function App() {
             <p>Статус API: {apiStatus}</p>
           </div>
 
-          <button>+ Нова заявка</button>
+          <button onClick={() => setShowForm(true)}>
+            + Нова заявка
+          </button>
         </header>
+
+        {showForm && (
+          <section className="orders">
+            <div className="section-header">
+              <div>
+                <h2>Створення нової заявки</h2>
+                <p>Заповніть інформацію про клієнта та пристрій</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+              >
+                Закрити
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit}>
+              <p>
+                <label>Ім'я клієнта</label><br />
+                <input
+                  required
+                  value={form.customer_name}
+                  onChange={(e) =>
+                    setForm({ ...form, customer_name: e.target.value })
+                  }
+                  placeholder="Введіть ім'я клієнта"
+                />
+              </p>
+
+              <p>
+                <label>Номер телефону</label><br />
+                <input
+                  required
+                  value={form.phone}
+                  onChange={(e) =>
+                    setForm({ ...form, phone: e.target.value })
+                  }
+                  placeholder="+380..."
+                />
+              </p>
+
+              <p>
+                <label>Тип пристрою</label><br />
+                <input
+                  required
+                  value={form.device_type}
+                  onChange={(e) =>
+                    setForm({ ...form, device_type: e.target.value })
+                  }
+                  placeholder="Наприклад: Смартфон"
+                />
+              </p>
+
+              <p>
+                <label>Модель пристрою</label><br />
+                <input
+                  required
+                  value={form.device_model}
+                  onChange={(e) =>
+                    setForm({ ...form, device_model: e.target.value })
+                  }
+                  placeholder="Наприклад: iPhone 13"
+                />
+              </p>
+
+              <p>
+                <label>Опис несправності</label><br />
+                <textarea
+                  required
+                  value={form.description}
+                  onChange={(e) =>
+                    setForm({ ...form, description: e.target.value })
+                  }
+                  placeholder="Опишіть проблему"
+                />
+              </p>
+
+              {formError && <p>{formError}</p>}
+
+              <button type="submit" disabled={saving}>
+                {saving ? "Збереження..." : "Створити заявку"}
+              </button>
+            </form>
+          </section>
+        )}
 
         <section className="stats">
           <div className="stat-card">
@@ -117,7 +256,6 @@ function App() {
           </div>
 
           {loading && <p>Завантаження заявок...</p>}
-
           {error && <p>{error}</p>}
 
           {!loading && !error && (
