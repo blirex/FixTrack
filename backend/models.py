@@ -40,3 +40,29 @@ class RepairRequest(Base):
 
     customer = relationship("Customer", back_populates="repair_requests")
     device = relationship("Device", back_populates="repair_requests")
+
+    status_history = relationship(
+        "StatusHistory",
+        back_populates="repair_request",
+        cascade="all, delete-orphan",
+        order_by="StatusHistory.changed_at"
+    )
+
+
+class StatusHistory(Base):
+    __tablename__ = "status_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    status = Column(String(50), nullable=False)
+    changed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    request_id = Column(
+        Integer,
+        ForeignKey("repair_requests.id"),
+        nullable=False
+    )
+
+    repair_request = relationship(
+        "RepairRequest",
+        back_populates="status_history"
+    )

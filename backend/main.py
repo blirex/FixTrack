@@ -1,5 +1,5 @@
 
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -7,11 +7,13 @@ from sqlalchemy import text
 from database.database import engine, Base, SessionLocal
 import models
 
+
 app = FastAPI(
     title="FixTrack API",
     description="API для системи керування сервісним центром",
     version="1.0.0"
 )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,7 +58,11 @@ def health_check():
 
 @app.get("/requests")
 def get_requests(db: Session = Depends(get_db)):
-    requests = db.query(models.RepairRequest).all()
+    requests = (
+        db.query(models.RepairRequest)
+        .order_by(models.RepairRequest.id.desc())
+        .all()
+    )
 
     return [
         {
@@ -97,6 +103,14 @@ def create_request(data: dict, db: Session = Depends(get_db)):
     )
 
     db.add(request)
+    db.flush()
+
+    history = models.StatusHistory(
+        status="Прийнято",
+        request_id=request.id
+    )
+
+    db.add(history)
     db.commit()
     db.refresh(request)
 
@@ -104,3 +118,89 @@ def create_request(data: dict, db: Session = Depends(get_db)):
         "message": "Заявку успішно створено",
         "id": request.id
     }
+
+
+@app.patch("/requests/{request_id}/status")
+def update_request_status(
+    request_id: int,
+    data: dict,
+    db: Session = Depends(get_db)
+):
+    allowed_statuses = [
+        "Прийнято",
+        "У ремонті",
+        "Готово",
+        "Видано"
+    ]
+
+    new_status = data.get("status")
+
+    if new_status not in allowed_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail="Недопустимий статус заявки"
+        )
+
+    request = (
+        db.query(models.RepairRequest)
+        .filter(models.RepairRequest.id == request_id)
+        .first()
+    )
+
+    if request is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Заявку не знайдено"
+        )
+
+    if request.status != new_status:
+        request.status = new_status
+
+        history = models.StatusHistory(
+            status=new_status,
+            request_id=request.id
+        )
+
+        db.add(history)
+        db.commit()
+        db.refresh(request)
+
+    return {
+        "message": "Статус заявки успішно змінено",
+        "id": request.id,
+        "status": request.status
+    }
+
+
+@app.get("/requests/{request_id}/history")
+def get_request_history(
+    request_id: int,
+    db: Session = Depends(get_db)
+):
+    request = (
+        db.query(models.RepairRequest)
+        .filter(models.RepairRequest.id == request_id)
+        .first()
+    )
+
+    if request is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Заявку не знайдено"
+        )
+
+    history = (
+        db.query(models.StatusHistory)
+        .filter(models.StatusHistory.request_id == request_id)
+        .order_by(models.StatusHistory.changed_at.asc())
+        .all()
+    )
+
+    return [
+        {
+            "id": item.id,
+            "status": item.status,
+            "changed_at": item.changed_at
+        }
+        for item in history
+    ]
