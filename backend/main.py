@@ -5,7 +5,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from database.database import engine, Base, SessionLocal
-import models
+from auth import (
+    router as auth_router,
+    get_current_employee,
+    require_roles
+)
+from models import (
+    Customer,
+    Device,
+    Employee,
+    RepairRequest,
+    StatusHistory
+)
 
 
 app = FastAPI(
@@ -25,6 +36,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Підключення авторизації
+app.include_router(auth_router)
 
 
 def get_db():
@@ -57,10 +71,13 @@ def health_check():
 
 
 @app.get("/requests")
-def get_requests(db: Session = Depends(get_db)):
+def get_requests(
+    db: Session = Depends(get_db),
+    employee: Employee = Depends(get_current_employee)
+):
     requests = (
-        db.query(models.RepairRequest)
-        .order_by(models.RepairRequest.id.desc())
+        db.query(RepairRequest)
+        .order_by(RepairRequest.id.desc())
         .all()
     )
 
@@ -80,13 +97,33 @@ def get_requests(db: Session = Depends(get_db)):
 
 
 @app.post("/requests")
-def create_request(data: dict, db: Session = Depends(get_db)):
-    customer = models.Customer(
+def create_request(
+    data: dict,
+    db: Session = Depends(get_db),
+    employee: Employee = Depends(
+        require_roles("admin", "manager")
+    )
+):
+    required_fields = [
+        "customer_name",
+        "phone",
+        "device_type",
+        "device_model",
+        "description"
+    ]
+
+    if any(not data.get(field) for field in required_fields):
+        raise HTTPException(
+            status_code=400,
+            detail="Заповніть усі обов'язкові поля"
+        )
+
+    customer = Customer(
         full_name=data["customer_name"],
         phone=data["phone"]
     )
 
-    device = models.Device(
+    device = Device(
         device_type=data["device_type"],
         model=data["device_model"]
     )
@@ -95,7 +132,7 @@ def create_request(data: dict, db: Session = Depends(get_db)):
     db.add(device)
     db.flush()
 
-    request = models.RepairRequest(
+    request = RepairRequest(
         description=data["description"],
         status="Прийнято",
         customer_id=customer.id,
@@ -105,7 +142,7 @@ def create_request(data: dict, db: Session = Depends(get_db)):
     db.add(request)
     db.flush()
 
-    history = models.StatusHistory(
+    history = StatusHistory(
         status="Прийнято",
         request_id=request.id
     )
@@ -124,7 +161,10 @@ def create_request(data: dict, db: Session = Depends(get_db)):
 def update_request_status(
     request_id: int,
     data: dict,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    employee: Employee = Depends(
+        require_roles("admin", "manager", "master")
+    )
 ):
     allowed_statuses = [
         "Прийнято",
@@ -142,8 +182,8 @@ def update_request_status(
         )
 
     request = (
-        db.query(models.RepairRequest)
-        .filter(models.RepairRequest.id == request_id)
+        db.query(RepairRequest)
+        .filter(RepairRequest.id == request_id)
         .first()
     )
 
@@ -156,7 +196,7 @@ def update_request_status(
     if request.status != new_status:
         request.status = new_status
 
-        history = models.StatusHistory(
+        history = StatusHistory(
             status=new_status,
             request_id=request.id
         )
@@ -175,11 +215,12 @@ def update_request_status(
 @app.get("/requests/{request_id}/history")
 def get_request_history(
     request_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    employee: Employee = Depends(get_current_employee)
 ):
     request = (
-        db.query(models.RepairRequest)
-        .filter(models.RepairRequest.id == request_id)
+        db.query(RepairRequest)
+        .filter(RepairRequest.id == request_id)
         .first()
     )
 
@@ -190,9 +231,9 @@ def get_request_history(
         )
 
     history = (
-        db.query(models.StatusHistory)
-        .filter(models.StatusHistory.request_id == request_id)
-        .order_by(models.StatusHistory.changed_at.asc())
+        db.query(StatusHistory)
+        .filter(StatusHistory.request_id == request_id)
+        .order_by(StatusHistory.changed_at.asc())
         .all()
     )
 

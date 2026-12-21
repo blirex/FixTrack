@@ -1,7 +1,15 @@
 
 from datetime import datetime
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Text,
+    DateTime,
+    ForeignKey,
+    Boolean
+)
 from sqlalchemy.orm import relationship
 
 from database.database import Base
@@ -25,6 +33,18 @@ class Device(Base):
     model = Column(String(150), nullable=False)
 
     repair_requests = relationship("RepairRequest", back_populates="device")
+
+
+class Employee(Base):
+    __tablename__ = "employees"
+
+    id = Column(Integer, primary_key=True, index=True)
+    full_name = Column(String(150), nullable=False)
+    username = Column(String(80), unique=True, nullable=False, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    role = Column(String(30), nullable=False, default="master")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class RepairRequest(Base):
