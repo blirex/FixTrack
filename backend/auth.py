@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 from jose import JWTError, jwt
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,7 @@ if not SECRET_KEY:
 ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 ROLES = ["admin", "manager", "master"]
 
@@ -44,6 +44,10 @@ class EmployeeCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80)
     password: str = Field(min_length=8, max_length=72)
     role: str = "master"
+
+
+class EmployeePasswordReset(BaseModel):
+    password: str = Field(min_length=8, max_length=72)
 
 
 def hash_password(password: str) -> str:
@@ -209,6 +213,34 @@ def login(
     }
 
 
+@router.post("/token")
+def login_for_swagger(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db)
+):
+    employee = db.query(Employee).filter(
+        Employee.username == form_data.username
+    ).first()
+
+    if (
+        employee is None
+        or not employee.is_active
+        or not verify_password(
+            form_data.password,
+            employee.hashed_password
+        )
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Неправильний логін або пароль"
+        )
+
+    return {
+        "access_token": create_access_token(employee),
+        "token_type": "bearer"
+    }
+
+
 @router.get("/me")
 def get_me(
     employee: Employee = Depends(get_current_employee)
@@ -260,6 +292,31 @@ def create_employee(
     return {
         "message": "Працівника створено",
         "employee": employee_data(employee)
+    }
+
+
+@router.patch("/employees/{employee_id}/password")
+def reset_employee_password(
+    employee_id: int,
+    data: EmployeePasswordReset,
+    db: Session = Depends(get_db),
+    admin: Employee = Depends(require_roles("admin"))
+):
+    employee = db.query(Employee).filter(
+        Employee.id == employee_id
+    ).first()
+
+    if employee is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Працівника не знайдено"
+        )
+
+    employee.hashed_password = hash_password(data.password)
+    db.commit()
+
+    return {
+        "message": "Пароль працівника успішно змінено"
     }
 
 
