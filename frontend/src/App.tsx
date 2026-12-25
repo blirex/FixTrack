@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import "./App.css";
 
 const API = "http://127.0.0.1:8000";
+const AUDIT_LIMIT = 100;
 
 type Employee = {
   id: number;
@@ -45,15 +46,68 @@ type StatusHistory = {
   changed_at: string;
 };
 
+type AuditLog = {
+  id: number;
+  employee_id: number | null;
+  employee_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  description: string;
+  created_at: string;
+};
+
+type AuditLogResponse = {
+  items: AuditLog[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 type Page =
   | "Головна"
   | "Заявки"
   | "Клієнти"
   | "Пристрої"
   | "Майстри"
+  | "Журнал дій"
   | "Налаштування";
 
 const statuses = ["Прийнято", "У ремонті", "Готово", "Видано"];
+
+const auditActions = [
+  { value: "Усі", label: "Усі дії" },
+  { value: "create", label: "Створення" },
+  { value: "update", label: "Редагування" },
+  { value: "delete", label: "Видалення" },
+  { value: "deactivate", label: "Деактивація" },
+  { value: "password_reset", label: "Зміна пароля" },
+];
+
+function formatAuditAction(action: string) {
+  const labels: Record<string, string> = {
+    create: "Створення",
+    update: "Редагування",
+    delete: "Видалення",
+    deactivate: "Деактивація",
+    password_reset: "Зміна пароля",
+    login: "Вхід",
+    logout: "Вихід",
+  };
+
+  return labels[action] || action;
+}
+
+function formatAuditEntity(entity: string) {
+  const labels: Record<string, string> = {
+    employee: "Працівник",
+    customer: "Клієнт",
+    device: "Пристрій",
+    request: "Заявка",
+  };
+
+  return labels[entity] || entity;
+}
 
 function App() {
   const [token, setToken] = useState(
@@ -120,6 +174,14 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
+  // Журнал дій
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("Усі");
+  const [auditLoading, setAuditLoading] = useState(false);
+
   const isAdmin = employee?.role === "admin";
   const canManage =
     employee?.role === "admin" || employee?.role === "manager";
@@ -170,6 +232,7 @@ function App() {
   const loadRequests = useCallback(async () => {
     const data = await apiFetch("/requests");
     setRequests(data);
+    return data as RepairRequest[];
   }, [apiFetch]);
 
   const loadCustomers = useCallback(async () => {
@@ -190,6 +253,27 @@ function App() {
     const data = await apiFetch("/auth/employees");
     setEmployees(data);
   }, [apiFetch]);
+
+  const loadAuditLogs = useCallback(async () => {
+    setAuditLoading(true);
+
+    try {
+      const data: AuditLogResponse = await apiFetch(
+        `/audit-logs?limit=${AUDIT_LIMIT}&offset=${auditOffset}`
+      );
+
+      setAuditLogs(data.items || []);
+      setAuditTotal(data.total || 0);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Не вдалося завантажити журнал дій"
+      );
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [apiFetch, auditOffset]);
 
   useEffect(() => {
     fetch(`${API}/health`)
@@ -260,6 +344,11 @@ function App() {
     loadEmployees().catch((err) => setError(err.message));
   }, [employee, page, isAdmin, loadEmployees]);
 
+  useEffect(() => {
+    if (!employee || page !== "Журнал дій" || !isAdmin) return;
+    loadAuditLogs();
+  }, [employee, page, isAdmin, loadAuditLogs]);
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoginError("");
@@ -299,6 +388,8 @@ function App() {
     setCustomers([]);
     setDevices([]);
     setEmployees([]);
+    setAuditLogs([]);
+    setAuditTotal(0);
     setSelectedRequest(null);
     setPage("Головна");
   }
@@ -355,22 +446,77 @@ function App() {
   }
 
   async function changeStatus(request: RepairRequest, status: string) {
+    if (request.status === "Видано") {
+      setError("Видану заявку більше не можна змінювати");
+      return;
+    }
+
+    if (!statuses.includes(status) || status === request.status) {
+      return;
+    }
+
+    setError("");
+    setMessage("");
+
     try {
       await apiFetch(`/requests/${request.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
 
-      await loadRequests();
+      const updatedRequests = await loadRequests();
 
       if (selectedRequest?.id === request.id) {
-        setSelectedRequest({ ...request, status });
+        const updatedRequest = updatedRequests.find(
+          (item) => item.id === request.id
+        );
+
+        setSelectedRequest(
+          updatedRequest || { ...request, status }
+        );
+
+        const history = await apiFetch(
+          `/requests/${request.id}/history`
+        );
+        setStatusHistory(history);
       }
 
       setMessage("Статус заявки оновлено");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Не вдалося змінити статус"
+      );
+    }
+  }
+
+  async function deleteRequest(request: RepairRequest) {
+    if (!isAdmin || request.status !== "Видано") return;
+
+    const confirmed = window.confirm(
+      `Видалити заявку №${request.id}? Її історію статусів також буде видалено. Цю дію неможливо скасувати.`
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setMessage("");
+
+    try {
+      await apiFetch(`/requests/${request.id}`, {
+        method: "DELETE",
+      });
+
+      await loadRequests();
+
+      if (selectedRequest?.id === request.id) {
+        setSelectedRequest(null);
+        setStatusHistory([]);
+      }
+
+      setMessage(`Заявку №${request.id} успішно видалено`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Не вдалося видалити заявку"
       );
     }
   }
@@ -602,6 +748,30 @@ function App() {
     return matchesSearch && matchesStatus;
   });
 
+  const filteredAuditLogs = auditLogs.filter((item) => {
+    const query = auditSearch.trim().toLowerCase();
+
+    const searchableText = [
+      item.employee_name,
+      item.description,
+      item.action,
+      item.entity_type,
+      item.entity_id,
+      item.employee_id,
+    ]
+      .join(" ")
+      .toLowerCase();
+
+    const matchesSearch = !query || searchableText.includes(query);
+    const matchesAction =
+      auditActionFilter === "Усі" || item.action === auditActionFilter;
+
+    return matchesSearch && matchesAction;
+  });
+
+  const auditPage = Math.floor(auditOffset / AUDIT_LIMIT) + 1;
+  const auditPages = Math.max(1, Math.ceil(auditTotal / AUDIT_LIMIT));
+
   if (authChecking) {
     return (
       <div className="auth-screen">
@@ -675,16 +845,32 @@ function App() {
           )}
 
           {isAdmin && (
-            <button
-              className={`nav-item ${page === "Майстри" ? "active" : ""}`}
-              onClick={() => {
-                setPage("Майстри");
-                setError("");
-                setMessage("");
-              }}
-            >
-              Майстри
-            </button>
+            <>
+              <button
+                className={`nav-item ${page === "Майстри" ? "active" : ""}`}
+                onClick={() => {
+                  setPage("Майстри");
+                  setError("");
+                  setMessage("");
+                }}
+              >
+                Майстри
+              </button>
+
+              <button
+                className={`nav-item ${
+                  page === "Журнал дій" ? "active" : ""
+                }`}
+                onClick={() => {
+                  setPage("Журнал дій");
+                  setError("");
+                  setMessage("");
+                  setAuditOffset(0);
+                }}
+              >
+                Журнал дій
+              </button>
+            </>
           )}
 
           <button
@@ -907,6 +1093,8 @@ function App() {
               <RequestTable
                 requests={filteredRequests}
                 onOpen={openRequest}
+                canDelete={isAdmin}
+                onDelete={deleteRequest}
               />
             </section>
           </div>
@@ -1254,6 +1442,134 @@ function App() {
           </section>
         )}
 
+        {page === "Журнал дій" && isAdmin && (
+          <section className="panel">
+            <div className="section-header">
+              <div>
+                <h2>Журнал дій</h2>
+                <p className="muted">
+                  Усього записів: {auditTotal}
+                </p>
+              </div>
+
+              <button
+                className="secondary-button"
+                onClick={loadAuditLogs}
+                disabled={auditLoading}
+              >
+                {auditLoading ? "Оновлення..." : "Оновити"}
+              </button>
+            </div>
+
+            <div className="request-filters">
+              <input
+                className="search-input"
+                placeholder="Пошук за працівником або описом..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+              />
+
+              <select
+                value={auditActionFilter}
+                onChange={(e) => setAuditActionFilter(e.target.value)}
+              >
+                {auditActions.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Дата та час</th>
+                    <th>Працівник</th>
+                    <th>Дія</th>
+                    <th>Об'єкт</th>
+                    <th>Опис</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLoading ? (
+                    <tr>
+                      <td colSpan={5}>Завантаження журналу...</td>
+                    </tr>
+                  ) : filteredAuditLogs.length > 0 ? (
+                    filteredAuditLogs.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          {new Date(item.created_at).toLocaleString("uk-UA")}
+                        </td>
+                        <td>
+                          <strong>{item.employee_name || "Невідомий"}</strong>
+                          {item.employee_id !== null && (
+                            <small className="muted">
+                              ID: {item.employee_id}
+                            </small>
+                          )}
+                        </td>
+                        <td>{formatAuditAction(item.action)}</td>
+                        <td>
+                          {formatAuditEntity(item.entity_type)}
+                          {item.entity_id !== null && ` №${item.entity_id}`}
+                        </td>
+                        <td>{item.description}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5}>
+                        {auditLogs.length === 0
+                          ? "Записів у журналі поки немає"
+                          : "За вашим запитом нічого не знайдено"}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="section-header" style={{ marginTop: "20px" }}>
+              <span className="muted">
+                Сторінка {auditPage} з {auditPages}
+              </span>
+
+              <div className="actions-cell">
+                <button
+                  className="secondary-button"
+                  disabled={auditOffset === 0 || auditLoading}
+                  onClick={() =>
+                    setAuditOffset((current) =>
+                      Math.max(0, current - AUDIT_LIMIT)
+                    )
+                  }
+                >
+                  Назад
+                </button>
+
+                <button
+                  className="secondary-button"
+                  disabled={
+                    auditOffset + AUDIT_LIMIT >= auditTotal || auditLoading
+                  }
+                  onClick={() =>
+                    setAuditOffset((current) => current + AUDIT_LIMIT)
+                  }
+                >
+                  Далі
+                </button>
+              </div>
+            </div>
+
+            <p className="muted">
+              Пошук і фільтр застосовуються до завантаженої сторінки журналу.
+            </p>
+          </section>
+        )}
+
         {page === "Налаштування" && (
           <section className="panel">
             <h2>Налаштування</h2>
@@ -1304,11 +1620,13 @@ function App() {
             <label>Статус заявки</label>
             <select
               value={selectedRequest.status}
-              disabled={!employee}
+              disabled={selectedRequest.status === "Видано"}
               onChange={(e) => changeStatus(selectedRequest, e.target.value)}
             >
               {statuses.map((status) => (
-                <option key={status}>{status}</option>
+                <option key={status} value={status}>
+                  {status}
+                </option>
               ))}
             </select>
 
@@ -1337,9 +1655,13 @@ function App() {
 function RequestTable({
   requests,
   onOpen,
+  canDelete = false,
+  onDelete,
 }: {
   requests: RepairRequest[];
   onOpen: (request: RepairRequest) => void;
+  canDelete?: boolean;
+  onDelete?: (request: RepairRequest) => void;
 }) {
   return (
     <div className="table-wrap">
@@ -1352,6 +1674,7 @@ function RequestTable({
             <th>Опис</th>
             <th>Статус</th>
             <th>Дата</th>
+            {canDelete && <th>Дії</th>}
           </tr>
         </thead>
         <tbody>
@@ -1383,11 +1706,29 @@ function RequestTable({
               <td>
                 {new Date(item.created_at).toLocaleDateString("uk-UA")}
               </td>
+              {canDelete && (
+                <td className="actions-cell">
+                  {item.status === "Видано" && onDelete && (
+                    <button
+                      type="button"
+                      className="text-button danger"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDelete(item);
+                      }}
+                    >
+                      Видалити
+                    </button>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
           {requests.length === 0 && (
             <tr>
-              <td colSpan={6}>За вашим запитом заявок не знайдено</td>
+              <td colSpan={canDelete ? 7 : 6}>
+                За вашим запитом заявок не знайдено
+              </td>
             </tr>
           )}
         </tbody>
