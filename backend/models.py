@@ -22,7 +22,10 @@ class Customer(Base):
     full_name = Column(String(150), nullable=False)
     phone = Column(String(30), nullable=False)
 
-    repair_requests = relationship("RepairRequest", back_populates="customer")
+    repair_requests = relationship(
+        "RepairRequest",
+        back_populates="customer"
+    )
 
 
 class Device(Base):
@@ -32,7 +35,10 @@ class Device(Base):
     device_type = Column(String(100), nullable=False)
     model = Column(String(150), nullable=False)
 
-    repair_requests = relationship("RepairRequest", back_populates="device")
+    repair_requests = relationship(
+        "RepairRequest",
+        back_populates="device"
+    )
 
 
 class Employee(Base):
@@ -55,11 +61,25 @@ class RepairRequest(Base):
     status = Column(String(50), default="Прийнято", nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
-    device_id = Column(Integer, ForeignKey("devices.id"), nullable=False)
+    customer_id = Column(
+        Integer,
+        ForeignKey("customers.id"),
+        nullable=False
+    )
+    device_id = Column(
+        Integer,
+        ForeignKey("devices.id"),
+        nullable=False
+    )
 
-    customer = relationship("Customer", back_populates="repair_requests")
-    device = relationship("Device", back_populates="repair_requests")
+    customer = relationship(
+        "Customer",
+        back_populates="repair_requests"
+    )
+    device = relationship(
+        "Device",
+        back_populates="repair_requests"
+    )
 
     status_history = relationship(
         "StatusHistory",
@@ -85,4 +105,33 @@ class StatusHistory(Base):
     repair_request = relationship(
         "RepairRequest",
         back_populates="status_history"
+    )
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    employee_id = Column(
+        Integer,
+        ForeignKey("employees.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+
+    # Зберігаємо ім'я окремо, щоб воно залишилося
+    # в журналі навіть після видалення працівника.
+    employee_name = Column(String(150), nullable=False)
+
+    action = Column(String(50), nullable=False, index=True)
+    entity_type = Column(String(50), nullable=False, index=True)
+    entity_id = Column(Integer, nullable=True, index=True)
+    description = Column(Text, nullable=False)
+
+    created_at = Column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False,
+        index=True
     )

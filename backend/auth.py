@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from database.database import get_db
-from models import Employee
+from models import Employee, AuditLog
 
 
 router = APIRouter(prefix="/auth", tags=["Авторизація"])
@@ -48,6 +48,28 @@ class EmployeeCreate(BaseModel):
 
 class EmployeePasswordReset(BaseModel):
     password: str = Field(min_length=8, max_length=72)
+
+
+def write_audit_log(
+    db: Session,
+    employee: Employee,
+    action: str,
+    entity_type: str,
+    entity_id: int | None,
+    description: str
+):
+    """Додає запис до журналу в поточну транзакцію."""
+
+    db.add(
+        AuditLog(
+            employee_id=employee.id,
+            employee_name=employee.full_name,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            description=description
+        )
+    )
 
 
 def hash_password(password: str) -> str:
@@ -178,6 +200,17 @@ def create_first_admin(
     )
 
     db.add(admin)
+    db.flush()
+
+    write_audit_log(
+        db,
+        admin,
+        "create",
+        "employee",
+        admin.id,
+        f"Створено першого адміністратора: {admin.full_name}"
+    )
+
     db.commit()
     db.refresh(admin)
 
@@ -286,6 +319,17 @@ def create_employee(
     )
 
     db.add(employee)
+    db.flush()
+
+    write_audit_log(
+        db,
+        admin,
+        "create",
+        "employee",
+        employee.id,
+        f"Створено працівника: {employee.full_name} ({employee.username}), роль: {employee.role}"
+    )
+
     db.commit()
     db.refresh(employee)
 
@@ -313,6 +357,16 @@ def reset_employee_password(
         )
 
     employee.hashed_password = hash_password(data.password)
+
+    write_audit_log(
+        db,
+        admin,
+        "update",
+        "employee",
+        employee.id,
+        f"Адміністратор змінив пароль працівника: {employee.full_name}"
+    )
+
     db.commit()
 
     return {
@@ -342,7 +396,18 @@ def deactivate_employee(
             detail="Не можна деактивувати власний обліковий запис"
         )
 
-    employee.is_active = False
+    if employee.is_active:
+        employee.is_active = False
+
+        write_audit_log(
+            db,
+            admin,
+            "deactivate",
+            "employee",
+            employee.id,
+            f"Деактивовано працівника: {employee.full_name}"
+        )
+
     db.commit()
 
     return {"message": "Працівника деактивовано"}

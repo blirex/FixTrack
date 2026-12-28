@@ -109,6 +109,14 @@ function formatAuditEntity(entity: string) {
   return labels[entity] || entity;
 }
 
+function formatDate(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleString("uk-UA");
+}
+
 function App() {
   const [token, setToken] = useState(
     () => localStorage.getItem("fixtrack_token") || ""
@@ -174,7 +182,6 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
-  // Журнал дій
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditTotal, setAuditTotal] = useState(0);
   const [auditOffset, setAuditOffset] = useState(0);
@@ -471,9 +478,7 @@ function App() {
           (item) => item.id === request.id
         );
 
-        setSelectedRequest(
-          updatedRequest || { ...request, status }
-        );
+        setSelectedRequest(updatedRequest || { ...request, status });
 
         const history = await apiFetch(
           `/requests/${request.id}/history`
@@ -725,7 +730,47 @@ function App() {
     accepted: requests.filter((item) => item.status === "Прийнято").length,
     inProgress: requests.filter((item) => item.status === "У ремонті").length,
     ready: requests.filter((item) => item.status === "Готово").length,
+    issued: requests.filter((item) => item.status === "Видано").length,
   };
+
+  const statusStats = [
+    { label: "Прийнято", value: stats.accepted, className: "accepted" },
+    { label: "У ремонті", value: stats.inProgress, className: "in-progress" },
+    { label: "Готово", value: stats.ready, className: "ready" },
+    { label: "Видано", value: stats.issued, className: "issued" },
+  ];
+
+  const monthlyStats = (() => {
+    const now = new Date();
+
+    return Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(
+        now.getFullYear(),
+        now.getMonth() - (5 - index),
+        1
+      );
+
+      const count = requests.filter((item) => {
+        const created = new Date(item.created_at);
+
+        return (
+          !Number.isNaN(created.getTime()) &&
+          created.getFullYear() === date.getFullYear() &&
+          created.getMonth() === date.getMonth()
+        );
+      }).length;
+
+      return {
+        label: date.toLocaleDateString("uk-UA", { month: "short" }),
+        count,
+      };
+    });
+  })();
+
+  const maxMonthlyCount = Math.max(
+    1,
+    ...monthlyStats.map((item) => item.count)
+  );
 
   const filteredRequests = requests.filter((item) => {
     const query = requestSearch.trim().toLowerCase();
@@ -930,6 +975,73 @@ function App() {
               </div>
             </section>
 
+            <section className="dashboard-grid">
+              <div className="panel dashboard-panel">
+                <div className="section-header">
+                  <h2>Розподіл заявок</h2>
+                  <span>{stats.total} загалом</span>
+                </div>
+
+                <div className="status-stat-list">
+                  {statusStats.map((item) => {
+                    const percent =
+                      stats.total > 0
+                        ? Math.round((item.value / stats.total) * 100)
+                        : 0;
+
+                    return (
+                      <div className="status-stat" key={item.label}>
+                        <div className="status-stat-heading">
+                          <span>{item.label}</span>
+                          <div className="status-stat-value">
+                            <strong>{item.value}</strong>
+                            <small>({percent}%)</small>
+                          </div>
+                        </div>
+                        <div className="progress-track">
+                          <div
+                            className={`progress-fill ${item.className}`}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="panel dashboard-panel">
+                <div className="section-header">
+                  <h2>Заявки за місяцями</h2>
+                  <span>Останні 6 місяців</span>
+                </div>
+
+                <div className="monthly-chart">
+                  {monthlyStats.map((item) => (
+                    <div className="month-column" key={item.label}>
+                      <strong className="month-count">{item.count}</strong>
+                      <div className="month-bar-area">
+                        <div
+                          className="month-bar"
+                          style={{
+                            height: `${
+                              item.count > 0
+                                ? Math.max(
+                                    8,
+                                    (item.count / maxMonthlyCount) * 100
+                                  )
+                                : 3
+                            }%`,
+                          }}
+                        />
+                      </div>
+                      <span className="month-label">{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
             <section className="panel">
               <div className="section-header">
                 <h2>Останні заявки</h2>
@@ -1108,7 +1220,7 @@ function App() {
             </div>
 
             <input
-              className="search-input"
+              className="search-input entity-search"
               placeholder="Пошук за ім'ям або телефоном..."
               value={customerSearch}
               onChange={(e) => setCustomerSearch(e.target.value)}
@@ -1225,7 +1337,7 @@ function App() {
             </div>
 
             <input
-              className="search-input"
+              className="search-input entity-search"
               placeholder="Пошук за типом або моделлю..."
               value={deviceSearch}
               onChange={(e) => setDeviceSearch(e.target.value)}
@@ -1447,9 +1559,7 @@ function App() {
             <div className="section-header">
               <div>
                 <h2>Журнал дій</h2>
-                <p className="muted">
-                  Усього записів: {auditTotal}
-                </p>
+                <p className="muted">Усього записів: {auditTotal}</p>
               </div>
 
               <button
@@ -1500,9 +1610,7 @@ function App() {
                   ) : filteredAuditLogs.length > 0 ? (
                     filteredAuditLogs.map((item) => (
                       <tr key={item.id}>
-                        <td>
-                          {new Date(item.created_at).toLocaleString("uk-UA")}
-                        </td>
+                        <td>{formatDate(item.created_at)}</td>
                         <td>
                           <strong>{item.employee_name || "Невідомий"}</strong>
                           {item.employee_id !== null && (
@@ -1589,61 +1697,196 @@ function App() {
           onClick={() => setSelectedRequest(null)}
         >
           <div className="request-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="section-header">
-              <h2>Заявка №{selectedRequest.id}</h2>
+            <div className="section-header modal-heading">
+              <div>
+                <span className="modal-eyebrow">Картка ремонту</span>
+                <h2>Заявка №{selectedRequest.id}</h2>
+              </div>
+
               <button
-                className="close-button"
+                className="close-button no-print"
                 onClick={() => setSelectedRequest(null)}
+                aria-label="Закрити"
               >
                 ✕
               </button>
             </div>
 
-            <p>
-              <strong>Клієнт:</strong> {selectedRequest.customer_name}
-            </p>
-            <p>
-              <strong>Телефон:</strong> {selectedRequest.phone}
-            </p>
-            <p>
-              <strong>Пристрій:</strong> {selectedRequest.device_type}{" "}
-              {selectedRequest.device_model}
-            </p>
-            <p>
-              <strong>Опис:</strong> {selectedRequest.description}
-            </p>
-            <p>
-              <strong>Створено:</strong>{" "}
-              {new Date(selectedRequest.created_at).toLocaleString("uk-UA")}
-            </p>
+            <div className="request-detail-status">
+              <span
+                className={`status ${
+                  selectedRequest.status === "Готово" ||
+                  selectedRequest.status === "Видано"
+                    ? "ready"
+                    : ""
+                }`}
+              >
+                {selectedRequest.status}
+              </span>
+              <span className="detail-created">
+                Створено: {formatDate(selectedRequest.created_at)}
+              </span>
+            </div>
 
-            <label>Статус заявки</label>
-            <select
-              value={selectedRequest.status}
-              disabled={selectedRequest.status === "Видано"}
-              onChange={(e) => changeStatus(selectedRequest, e.target.value)}
-            >
-              {statuses.map((status) => (
-                <option key={status} value={status}>
-                  {status}
-                </option>
-              ))}
-            </select>
-
-            <h3>Історія статусів</h3>
-            {detailLoading && <p>Завантаження...</p>}
-            <div className="status-history">
-              {statusHistory.map((item) => (
-                <div className="history-item" key={item.id}>
-                  <strong>{item.status}</strong>
-                  <span>
-                    {new Date(item.changed_at).toLocaleString("uk-UA")}
-                  </span>
+            <div className="detail-section">
+              <h3>Інформація про клієнта</h3>
+              <div className="detail-info-grid">
+                <div className="detail-info-item">
+                  <span>ПІБ клієнта</span>
+                  <strong>{selectedRequest.customer_name || "—"}</strong>
                 </div>
-              ))}
-              {!detailLoading && statusHistory.length === 0 && (
-                <p>Історія поки порожня</p>
+                <div className="detail-info-item">
+                  <span>Контактний телефон</span>
+                  <strong>{selectedRequest.phone || "—"}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="detail-section">
+              <h3>Інформація про пристрій</h3>
+              <div className="detail-info-grid">
+                <div className="detail-info-item">
+                  <span>Тип пристрою</span>
+                  <strong>{selectedRequest.device_type || "—"}</strong>
+                </div>
+                <div className="detail-info-item">
+                  <span>Модель</span>
+                  <strong>{selectedRequest.device_model || "—"}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="detail-section">
+              <h3>Опис несправності</h3>
+              <div className="detail-description">
+                {selectedRequest.description || "Опис не вказано"}
+              </div>
+            </div>
+
+            <div className="detail-section no-print">
+              <h3>Керування заявкою</h3>
+              <label>Поточний статус</label>
+              <select
+                value={selectedRequest.status}
+                disabled={selectedRequest.status === "Видано"}
+                onChange={(e) => changeStatus(selectedRequest, e.target.value)}
+              >
+                {statuses.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+
+              {selectedRequest.status === "Видано" && (
+                <p className="muted">
+                  Заявка видана клієнту. Подальша зміна статусу недоступна.
+                </p>
               )}
+            </div>
+
+            <div className="detail-section no-print">
+              <h3>Історія статусів</h3>
+
+              {detailLoading ? (
+                <p className="muted">Завантаження історії...</p>
+              ) : (
+                <div className="status-history">
+                  {statusHistory.map((item) => (
+                    <div className="history-item" key={item.id}>
+                      <strong>{item.status}</strong>
+                      <span>{formatDate(item.changed_at)}</span>
+                    </div>
+                  ))}
+
+                  {statusHistory.length === 0 && (
+                    <p className="muted">Історія поки порожня</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions no-print">
+              <button
+                className="secondary-button"
+                onClick={() => window.print()}
+              >
+                Друкувати квитанцію
+              </button>
+              <button
+                className="primary-button"
+                onClick={() => setSelectedRequest(null)}
+              >
+                Закрити картку
+              </button>
+            </div>
+
+            <div className="print-receipt">
+              <div className="receipt-header">
+                <div className="receipt-logo">FixTrack</div>
+                <p>Квитанція про приймання пристрою в ремонт</p>
+              </div>
+
+              <div className="receipt-number">
+                <span>Заявка №</span>
+                <strong>{selectedRequest.id}</strong>
+              </div>
+
+              <div className="receipt-row">
+                <span>Дата створення:</span>
+                <strong>{formatDate(selectedRequest.created_at)}</strong>
+              </div>
+
+              <div className="receipt-divider" />
+
+              <h3>Дані клієнта</h3>
+              <div className="receipt-row">
+                <span>ПІБ:</span>
+                <strong>{selectedRequest.customer_name || "—"}</strong>
+              </div>
+              <div className="receipt-row">
+                <span>Телефон:</span>
+                <strong>{selectedRequest.phone || "—"}</strong>
+              </div>
+
+              <div className="receipt-divider" />
+
+              <h3>Дані пристрою</h3>
+              <div className="receipt-row">
+                <span>Тип:</span>
+                <strong>{selectedRequest.device_type || "—"}</strong>
+              </div>
+              <div className="receipt-row">
+                <span>Модель:</span>
+                <strong>{selectedRequest.device_model || "—"}</strong>
+              </div>
+
+              <div className="receipt-divider" />
+
+              <h3>Опис несправності</h3>
+              <p className="receipt-description">
+                {selectedRequest.description || "Не вказано"}
+              </p>
+
+              <div className="receipt-row receipt-status">
+                <span>Статус заявки:</span>
+                <strong>{selectedRequest.status}</strong>
+              </div>
+
+              <div className="receipt-signatures">
+                <div>
+                  <span>Підпис клієнта</span>
+                  <i />
+                </div>
+                <div>
+                  <span>Підпис працівника</span>
+                  <i />
+                </div>
+              </div>
+
+              <p className="receipt-footer">
+                Дякуємо, що скористалися послугами FixTrack.
+              </p>
             </div>
           </div>
         </div>
@@ -1697,15 +1940,15 @@ function RequestTable({
               <td>
                 <span
                   className={`status ${
-                    item.status === "Готово" ? "ready" : ""
+                    item.status === "Готово" || item.status === "Видано"
+                      ? "ready"
+                      : ""
                   }`}
                 >
                   {item.status}
                 </span>
               </td>
-              <td>
-                {new Date(item.created_at).toLocaleDateString("uk-UA")}
-              </td>
+              <td>{new Date(item.created_at).toLocaleDateString("uk-UA")}</td>
               {canDelete && (
                 <td className="actions-cell">
                   {item.status === "Видано" && onDelete && (

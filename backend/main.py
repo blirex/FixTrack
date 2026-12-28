@@ -15,7 +15,8 @@ from models import (
     Device,
     Employee,
     RepairRequest,
-    StatusHistory
+    StatusHistory,
+    AuditLog
 )
 
 
@@ -54,7 +55,28 @@ def create_tables():
     print("FixTrack: таблиці бази даних створено!")
 
 
-# Допоміжна функція для формування відповіді із заявкою
+def write_audit_log(
+    db: Session,
+    employee: Employee,
+    action: str,
+    entity_type: str,
+    entity_id: int | None,
+    description: str
+):
+    """Додає запис до журналу в поточну транзакцію."""
+
+    db.add(
+        AuditLog(
+            employee_id=employee.id,
+            employee_name=employee.full_name,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            description=description
+        )
+    )
+
+
 def request_to_dict(request):
     return {
         "id": request.id,
@@ -67,6 +89,19 @@ def request_to_dict(request):
         "device_id": request.device_id,
         "device_type": request.device.device_type,
         "device_model": request.device.model
+    }
+
+
+def audit_to_dict(item: AuditLog):
+    return {
+        "id": item.id,
+        "employee_id": item.employee_id,
+        "employee_name": item.employee_name,
+        "action": item.action,
+        "entity_type": item.entity_type,
+        "entity_id": item.entity_id,
+        "description": item.description,
+        "created_at": item.created_at
     }
 
 
@@ -83,6 +118,52 @@ def health_check():
         return {"status": "ok", "database": "connected"}
     except Exception:
         return {"status": "error", "database": "disconnected"}
+
+
+# =====================================================
+# ЖУРНАЛ ДІЙ
+# =====================================================
+
+@app.get("/audit-logs")
+def get_audit_logs(
+    q: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    admin: Employee = Depends(require_roles("admin"))
+):
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+
+    query = db.query(AuditLog)
+
+    if q.strip():
+        search = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                AuditLog.employee_name.ilike(search),
+                AuditLog.action.ilike(search),
+                AuditLog.entity_type.ilike(search),
+                AuditLog.description.ilike(search)
+            )
+        )
+
+    total = query.count()
+
+    logs = (
+        query
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    return {
+        "items": [audit_to_dict(item) for item in logs],
+        "total": total,
+        "limit": limit,
+        "offset": offset
+    }
 
 
 # =====================================================
@@ -142,6 +223,17 @@ def create_customer(
     )
 
     db.add(customer)
+    db.flush()
+
+    write_audit_log(
+        db,
+        employee,
+        "create",
+        "customer",
+        customer.id,
+        f"Створено клієнта: {customer.full_name}, телефон: {customer.phone}"
+    )
+
     db.commit()
     db.refresh(customer)
 
@@ -173,6 +265,8 @@ def update_customer(
             detail="Клієнта не знайдено"
         )
 
+    changes = []
+
     if "full_name" in data:
         full_name = str(data["full_name"]).strip()
         if not full_name:
@@ -180,7 +274,12 @@ def update_customer(
                 status_code=400,
                 detail="Ім'я клієнта не може бути порожнім"
             )
-        customer.full_name = full_name
+
+        if customer.full_name != full_name:
+            changes.append(
+                f"ім'я: «{customer.full_name}» → «{full_name}»"
+            )
+            customer.full_name = full_name
 
     if "phone" in data:
         phone = str(data["phone"]).strip()
@@ -189,7 +288,23 @@ def update_customer(
                 status_code=400,
                 detail="Телефон не може бути порожнім"
             )
-        customer.phone = phone
+
+        if customer.phone != phone:
+            changes.append(
+                f"телефон: «{customer.phone}» → «{phone}»"
+            )
+            customer.phone = phone
+
+    if changes:
+        write_audit_log(
+            db,
+            employee,
+            "update",
+            "customer",
+            customer.id,
+            f"Оновлено дані клієнта {customer.full_name}: "
+            + "; ".join(changes)
+        )
 
     db.commit()
     db.refresh(customer)
@@ -286,6 +401,17 @@ def create_device(
     )
 
     db.add(device)
+    db.flush()
+
+    write_audit_log(
+        db,
+        employee,
+        "create",
+        "device",
+        device.id,
+        f"Створено пристрій: {device.device_type} {device.model}"
+    )
+
     db.commit()
     db.refresh(device)
 
@@ -317,6 +443,8 @@ def update_device(
             detail="Пристрій не знайдено"
         )
 
+    changes = []
+
     if "device_type" in data:
         device_type = str(data["device_type"]).strip()
         if not device_type:
@@ -324,7 +452,12 @@ def update_device(
                 status_code=400,
                 detail="Тип пристрою не може бути порожнім"
             )
-        device.device_type = device_type
+
+        if device.device_type != device_type:
+            changes.append(
+                f"тип: «{device.device_type}» → «{device_type}»"
+            )
+            device.device_type = device_type
 
     if "model" in data:
         model = str(data["model"]).strip()
@@ -333,7 +466,23 @@ def update_device(
                 status_code=400,
                 detail="Модель не може бути порожньою"
             )
-        device.model = model
+
+        if device.model != model:
+            changes.append(
+                f"модель: «{device.model}» → «{model}»"
+            )
+            device.model = model
+
+    if changes:
+        write_audit_log(
+            db,
+            employee,
+            "update",
+            "device",
+            device.id,
+            f"Оновлено пристрій {device.device_type} {device.model}: "
+            + "; ".join(changes)
+        )
 
     db.commit()
     db.refresh(device)
@@ -391,6 +540,67 @@ def get_requests(
     return [request_to_dict(item) for item in requests]
 
 
+@app.delete("/requests/{request_id}")
+def delete_request(
+    request_id: int,
+    db: Session = Depends(get_db),
+    employee: Employee = Depends(require_roles("admin"))
+):
+    request = db.query(RepairRequest).filter(
+        RepairRequest.id == request_id
+    ).first()
+
+    if request is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Заявку не знайдено"
+        )
+
+    if request.status != "Видано":
+        raise HTTPException(
+            status_code=400,
+            detail="Видаляти можна лише видані заявки"
+        )
+
+    try:
+        request_description = request.description
+        customer_name = request.customer.full_name
+        device_name = (
+            f"{request.device.device_type} {request.device.model}"
+        )
+
+        write_audit_log(
+            db,
+            employee,
+            "delete",
+            "request",
+            request.id,
+            f"Видалено заявку №{request.id}. "
+            f"Клієнт: {customer_name}. "
+            f"Пристрій: {device_name}. "
+            f"Опис: {request_description}"
+        )
+
+        db.query(StatusHistory).filter(
+            StatusHistory.request_id == request_id
+        ).delete(synchronize_session=False)
+
+        db.delete(request)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Не вдалося видалити заявку"
+        )
+
+    return {
+        "message": "Заявку та її історію успішно видалено",
+        "id": request_id
+    }
+
+
 @app.post("/requests")
 def create_request(
     data: dict,
@@ -407,8 +617,8 @@ def create_request(
             detail="Вкажіть опис проблеми"
         )
 
-    # Можна вибрати існуючого клієнта або створити нового
     customer_id = data.get("customer_id")
+    new_customer = False
 
     if customer_id is not None:
         customer = db.query(Customer).filter(
@@ -436,9 +646,10 @@ def create_request(
         )
         db.add(customer)
         db.flush()
+        new_customer = True
 
-    # Можна вибрати існуючий пристрій або створити новий
     device_id = data.get("device_id")
+    new_device = False
 
     if device_id is not None:
         device = db.query(Device).filter(
@@ -466,6 +677,7 @@ def create_request(
         )
         db.add(device)
         db.flush()
+        new_device = True
 
     request = RepairRequest(
         description=description,
@@ -483,6 +695,42 @@ def create_request(
     )
 
     db.add(history)
+
+    if new_customer:
+        write_audit_log(
+            db,
+            employee,
+            "create",
+            "customer",
+            customer.id,
+            f"Створено клієнта під час оформлення заявки: "
+            f"{customer.full_name}, телефон: {customer.phone}"
+        )
+
+    if new_device:
+        write_audit_log(
+            db,
+            employee,
+            "create",
+            "device",
+            device.id,
+            f"Створено пристрій під час оформлення заявки: "
+            f"{device.device_type} {device.model}"
+        )
+
+    write_audit_log(
+        db,
+        employee,
+        "create",
+        "request",
+        request.id,
+        f"Створено заявку №{request.id}. "
+        f"Клієнт: {customer.full_name}. "
+        f"Пристрій: {device.device_type} {device.model}. "
+        f"Початковий статус: Прийнято. "
+        f"Опис: {description}"
+    )
+
     db.commit()
     db.refresh(request)
 
@@ -526,7 +774,14 @@ def update_request_status(
             detail="Заявку не знайдено"
         )
 
+    if request.status == "Видано":
+        raise HTTPException(
+            status_code=400,
+            detail="Заявка вже видана. Змінювати її статус заборонено"
+        )
+
     if request.status != new_status:
+        old_status = request.status
         request.status = new_status
 
         history = StatusHistory(
@@ -535,6 +790,17 @@ def update_request_status(
         )
 
         db.add(history)
+
+        write_audit_log(
+            db,
+            employee,
+            "update",
+            "request",
+            request.id,
+            f"Змінено статус заявки №{request.id}: "
+            f"«{old_status}» → «{new_status}»"
+        )
+
         db.commit()
         db.refresh(request)
 
