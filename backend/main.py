@@ -3,6 +3,10 @@ from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import text, or_
+import sys
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from database.database import engine, Base, SessionLocal
 from auth import (
@@ -105,9 +109,15 @@ def audit_to_dict(item: AuditLog):
     }
 
 
+if getattr(sys, "frozen", False):
+    FRONTEND_DIST = Path(sys._MEIPASS) / "frontend" / "dist"
+else:
+    FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
 @app.get("/")
 def read_root():
-    return {"message": "Вітаємо у FixTrack API!"}
+    return FileResponse(FRONTEND_DIST / "index.html")
 
 
 @app.get("/health")
@@ -842,3 +852,9 @@ def get_request_history(
         }
         for item in history
     ]
+if FRONTEND_DIST.exists():
+    app.mount(
+        "/",
+        StaticFiles(directory=str(FRONTEND_DIST), html=True),
+        name="frontend"
+    )
